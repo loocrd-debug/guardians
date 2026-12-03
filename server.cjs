@@ -886,6 +886,21 @@ app.post('/api/scan/local', upload.array('files', 500), async (req, res) => {
 // ═══════════════════════════════════════════════════════
 // ─── 메인 통합 검사 API ───────────────────────────────
 // ═══════════════════════════════════════════════════════
+// ── 페이지 열기(느린 사이트 대응) — 첫 시도(기본 20초)에 못 열면, 이미 본문이 와 있으면 그대로 진행하고 아니면 한 번 더 길게(40초) 기다린다
+async function gotoSafe(page, url, timeout = 20000) {
+  try { return await page.goto(url, { waitUntil: 'domcontentloaded', timeout }) }
+  catch (e) {
+    if (!/Timeout/i.test(String(e && e.message))) throw e
+    const hasBody = () => page.evaluate(() => !!(document.body && document.body.children.length)).catch(() => false)
+    if (await hasBody()) return null
+    try { await page.goto(url, { waitUntil: 'commit', timeout: 40000 }) }
+    catch (_) { throw new Error('사이트가 60초 안에 응답하지 않았습니다. 사이트가 느리거나, 검사 서버의 접속을 막고 있을 수 있습니다.') }
+    await page.waitForFunction(() => document.body && document.body.children.length > 0, null, { timeout: 20000 }).catch(() => {})
+    if (!(await hasBody())) throw new Error('사이트가 응답은 했지만 화면 내용을 보내지 않았습니다. 잠시 뒤 다시 시도하세요.')
+    return null
+  }
+}
+
 app.post('/api/scan', async (req, res) => {
   const {
     url,
@@ -927,7 +942,7 @@ app.post('/api/scan', async (req, res) => {
         '--js-flags=--max-old-space-size=128'
       ]
     })
-    const page = await browser.newPage()
+    const page = await browser.newPage({ bypassCSP: true })   // 사이트의 CSP가 검사 엔진(axe) 주입을 막지 않게
     await page.setViewportSize({ width: 1280, height: 900 })
 
     // 불필요 리소스 차단 → 로드 속도 대폭 향상
@@ -963,7 +978,7 @@ app.post('/api/scan', async (req, res) => {
       await page.setExtraHTTPHeaders(extraHeaders)
     }
 
-    await page.goto(normalizedUrl, { waitUntil: 'domcontentloaded', timeout: 20000 })
+    await gotoSafe(page, normalizedUrl, 20000)
 
     // 타이틀/URL 안전 취득 (리다이렉션·context 파괴 대응)
     let pageTitle = ''
@@ -2741,7 +2756,7 @@ async function scanSinglePage(url, options = {}) {
     // 브라우저 풀에서 인스턴스 획득
     poolSlot = await browserPool.acquire()
     const browser = poolSlot.browser
-    page = await browser.newPage()
+    page = await browser.newPage({ bypassCSP: true })   // 사이트의 CSP가 검사 엔진(axe) 주입을 막지 않게
     // 간편 로그인 세션 쿠키 자동 주입 (v4.5)
     if (typeof loginSession !== 'undefined' && loginSession && loginSession.storageState && loginSession.storageState.cookies.length) {
       try { await page.context().addCookies(loginSession.storageState.cookies) } catch(_) {}
@@ -2763,7 +2778,7 @@ async function scanSinglePage(url, options = {}) {
     }
 
     const gotoTimeout = isLocal ? 10000 : 20000
-    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: gotoTimeout })
+    if (isLocal) await page.goto(url, { waitUntil: 'domcontentloaded', timeout: gotoTimeout }); else await gotoSafe(page, url, gotoTimeout)
 
     // 페이지 타이틀 안전하게 취득 (리다이렉션 후에도 유효)
     let pageTitle = ''
