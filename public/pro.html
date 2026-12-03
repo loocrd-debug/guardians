@@ -1850,6 +1850,8 @@ function renderBatchInline(results, opts) {
 
     const statusBadge = r.status==='error'
       ? `<span class="badge-pill bg-red-100 text-red-700 cursor-help" title="${esc(r.error||'오류')}">${esc(truncErr(r.error))}</span>`
+      : r.axeError
+      ? `<span class="badge-pill bg-amber-100 text-amber-800 cursor-help" title="${esc(r.axeError)} 위반 0건은 '문제 없음'이 아닙니다. 표준 · KRDS 등 다른 검사 결과는 정상 반영됩니다.">접근성 미실행</span>`
       : `<span class="badge-pill bg-green-100 text-green-700">완료</span>`
 
     // 위반 항목 인라인 목록
