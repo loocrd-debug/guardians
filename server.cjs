@@ -886,6 +886,21 @@ app.post('/api/scan/local', upload.array('files', 500), async (req, res) => {
 // ═══════════════════════════════════════════════════════
 // ─── 메인 통합 검사 API ───────────────────────────────
 // ═══════════════════════════════════════════════════════
+// 검사용 브라우저의 소개 문구 — 기본값의 "HeadlessChrome"을 일반 Chrome으로 (일부 사이트 · 보안 장비가 Headless를 응답 없이 끊음)
+function scanUA(browser) {
+  let major = '131'; try { major = String(browser.version()).split('.')[0] || major } catch (_) {}
+  return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`
+}
+// 브라우저 없이 사이트가 응답하는지 8초만 확인 (오류 안내를 정확히 하기 위한 용도)
+function plainReach(url) {
+  return new Promise(resolve => {
+    try {
+      const mod = url.startsWith('https') ? require('https') : require('http')
+      const rq = mod.get(url, { timeout: 8000, headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', 'Accept': 'text/html' } }, r => { r.destroy(); resolve(true) })
+      rq.on('timeout', () => { rq.destroy(); resolve(false) }); rq.on('error', () => resolve(false))
+    } catch (_) { resolve(false) }
+  })
+}
 // ── 페이지 열기(느린 사이트 대응) — 첫 시도(기본 20초)에 못 열면, 이미 본문이 와 있으면 그대로 진행하고 아니면 한 번 더 길게(40초) 기다린다
 async function gotoSafe(page, url, timeout = 20000) {
   try { return await page.goto(url, { waitUntil: 'domcontentloaded', timeout }) }
@@ -895,7 +910,12 @@ async function gotoSafe(page, url, timeout = 20000) {
     const hasBody = () => Promise.race([page.evaluate(() => !!(document.body && document.body.children.length)).catch(() => false), new Promise(r => setTimeout(() => r(false), 3000))])
     if (await hasBody()) return null
     try { await page.goto(url, { waitUntil: 'commit', timeout: 40000 }) }
-    catch (_) { throw new Error('사이트가 60초 안에 응답하지 않았습니다. 사이트가 느리거나, 검사 서버의 접속을 막고 있을 수 있습니다.') }
+    catch (_) {
+      const plain = await plainReach(url)   // 브라우저 없이 한 번 더 두드려 원인을 가른다
+      throw new Error(plain
+        ? '사이트가 60초 안에 화면을 보내지 않았습니다. 사이트가 자동 검사 브라우저를 막고 있을 수 있습니다. 크롬 확장 프로그램으로 검사해 보세요.'
+        : '검사 서버에서 이 사이트에 접속할 수 없습니다(60초 동안 응답 없음). 사이트가 느리거나, 서버(클라우드) 대역의 접속을 막고 있을 수 있습니다. 크롬 확장 프로그램이나 설치형으로 검사해 보세요.')
+    }
     await page.waitForFunction(() => document.body && document.body.children.length > 0, null, { timeout: 20000 }).catch(() => {})
     if (!(await hasBody())) throw new Error('사이트가 응답은 했지만 화면 내용을 보내지 않았습니다. 잠시 뒤 다시 시도하세요.')
     return null
@@ -943,7 +963,7 @@ app.post('/api/scan', async (req, res) => {
         '--js-flags=--max-old-space-size=128'
       ]
     })
-    const page = await browser.newPage({ bypassCSP: true })   // 사이트의 CSP가 검사 엔진(axe) 주입을 막지 않게
+    const page = await browser.newPage({ bypassCSP: true, userAgent: scanUA(browser), locale: 'ko-KR' })   // CSP가 검사 엔진(axe) 주입을 막지 않게 · 일반 크롬으로 소개
     await page.setViewportSize({ width: 1280, height: 900 })
 
     // 불필요 리소스 차단 → 로드 속도 대폭 향상
@@ -2757,7 +2777,7 @@ async function scanSinglePage(url, options = {}) {
     // 브라우저 풀에서 인스턴스 획득
     poolSlot = await browserPool.acquire()
     const browser = poolSlot.browser
-    page = await browser.newPage({ bypassCSP: true })   // 사이트의 CSP가 검사 엔진(axe) 주입을 막지 않게
+    page = await browser.newPage({ bypassCSP: true, userAgent: scanUA(browser), locale: 'ko-KR' })   // CSP가 검사 엔진(axe) 주입을 막지 않게 · 일반 크롬으로 소개
     // 간편 로그인 세션 쿠키 자동 주입 (v4.5)
     if (typeof loginSession !== 'undefined' && loginSession && loginSession.storageState && loginSession.storageState.cookies.length) {
       try { await page.context().addCookies(loginSession.storageState.cookies) } catch(_) {}
