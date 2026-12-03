@@ -460,9 +460,9 @@ function render(r){
   const s = r.summary || {}, ic = s.impactCounts || {}
   const v = s.violations ?? (r.violations||[]).length
   const totalIssues = v + (lastOpts?.checkLinks && r.links ? (r.links.dead||[]).length : 0) + (lastOpts?.checkSpelling && r.spelling ? (r.spelling.totalIssues ?? (r.spelling.issues||[]).length) : 0) + (lastOpts?.checkKRDS && r.krds ? (r.krds.failed||0) : 0) + (lastOpts?.checkW3C && r.w3c ? (r.w3c.errorCount||0) : 0)
-  $('#score').innerHTML = r.scoreConfidence === 'low' ? `<span style="font-size:40px;color:var(--muted)">판정 보류</span>` : `${totalIssues}<small>건</small>`
-  $('#scorecap').innerHTML = `발견된 문제 <span class="score-mini">· 접근성 점수 <b>${r.score ?? '-'}</b>점</span>`
-  $('#h3a').innerHTML = r.scoreConfidence === 'low' ? `<span class="bad">검사 규칙이 너무 적습니다.</span> ${esc(r.scoreNote||'')}` : totalIssues === 0
+  $('#score').innerHTML = r.axeError ? `${totalIssues}<small>건</small>` : r.scoreConfidence === 'low' ? `<span style="font-size:40px;color:var(--muted)">판정 보류</span>` : `${totalIssues}<small>건</small>`
+  $('#scorecap').innerHTML = r.axeError ? `발견된 문제 <span class="score-mini">· 접근성 제외</span>` : `발견된 문제 <span class="score-mini">· 접근성 점수 <b>${r.score ?? '-'}</b>점</span>`
+  $('#h3a').innerHTML = r.axeError ? `<span class="bad">접근성 검사는 실행하지 못했습니다.</span> ${esc(r.axeError)} 함께 선택한 다른 검사의 결과${totalIssues ? ` <b>${totalIssues}건</b>` : ''}는 아래에 그대로 나옵니다. 접근성은 크롬 확장 프로그램으로 검사할 수 있습니다.` : r.scoreConfidence === 'low' ? `<span class="bad">검사 규칙이 너무 적습니다.</span> ${esc(r.scoreNote||'')}` : totalIssues === 0
     ? `<span class="good">자동 검사에서 문제가 없습니다.</span> 아래 수동 확인 항목을 검토하세요.`
     : `<span class="bad">${v}건</span>의 접근성 위반${totalIssues > v ? ` 외 ${totalIssues - v}건` : ''} — 어디에, 무엇이, 어떻게 고칠지 아래에 정리했습니다.`
   const en = r.engine || {}

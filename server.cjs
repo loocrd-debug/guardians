@@ -886,6 +886,14 @@ app.post('/api/scan/local', upload.array('files', 500), async (req, res) => {
 // ═══════════════════════════════════════════════════════
 // ─── 메인 통합 검사 API ───────────────────────────────
 // ═══════════════════════════════════════════════════════
+// 접근성 검사 엔진(axe)을 실행하지 못했을 때: 전체를 실패로 끝내지 않고, 빈 접근성 결과로 두고 나머지 검사(표준 · KRDS · 오탈자 · 링크)는 계속한다
+const AXE_EMPTY = () => ({ violations: [], incomplete: [], passes: [], inapplicable: [] })
+function axeErrorText(e) {
+  const m = String((e && e.message) || e || '')
+  if (/Content Security Policy/i.test(m)) return '사이트의 보안 정책(CSP)이 검사 엔진 실행을 막았습니다.'
+  if (/Timeout|timed out/i.test(m)) return '검사 엔진이 제한 시간 안에 끝나지 않았습니다.'
+  return '검사 엔진을 실행하지 못했습니다(' + m.replace(/\s+/g, ' ').slice(0, 120) + ').'
+}
 // 검사용 브라우저의 소개 문구 — 기본값의 "HeadlessChrome"을 일반 Chrome으로 (일부 사이트 · 보안 장비가 Headless를 응답 없이 끊음)
 function scanUA(browser) {
   let major = '131'; try { major = String(browser.version()).split('.')[0] || major } catch (_) {}
@@ -1040,7 +1048,8 @@ app.post('/api/scan', async (req, res) => {
 
     // ── 접근성 검사 (axe-core) ────────────────────────
     // axeSource는 AXE_SOURCE 캐시 사용
-    await page.addScriptTag({ content: AXE_SOURCE })
+    let axeError = null
+    try { await page.addScriptTag({ content: AXE_SOURCE }) } catch (e) { axeError = axeErrorText(e); console.warn('[접근성 엔진 주입 실패]', e.message) }
     // ── 검사 모드별 axe 규칙 정의 ──────────────────────────────
     // 간편 모드: 누구나 이해하고 조치할 수 있는 핵심 15개 규칙만
     const SIMPLE_RULES = [
@@ -1061,7 +1070,7 @@ app.post('/api/scan', async (req, res) => {
       'video-caption',      // 동영상 자막
     ]
 
-    const axeResults = await page.evaluate(async ([runLevel, mode, simpleRules, exCommon]) => {
+    const runAxe = () => page.evaluate(async ([runLevel, mode, simpleRules, exCommon]) => {
       const opts = { reporter: 'v2' }
       if (mode === 'simple') {
         // 간편 모드: 핵심 15개 규칙만
@@ -1082,6 +1091,7 @@ app.post('/api/scan', async (req, res) => {
         : document
       return await window.axe.run(ctx, opts)
     }, [level, scanMode, SIMPLE_RULES, excludeCommon])
+    const axeResults = axeError ? AXE_EMPTY() : await runAxe().catch(e => { axeError = axeErrorText(e); console.warn('[접근성 검사 실패]', e.message); return AXE_EMPTY() })
 
     // ── HTML 소스 취득 (줄번호 계산 + W3C 검사 공유) ────
     const htmlSource = await page.content()
@@ -1332,7 +1342,8 @@ app.post('/api/scan', async (req, res) => {
       screenshot: screenshotBase64,
       screenshotViewport: { width: vp.width, height: vp.height },
       scoreConfidence: _total >= 10 ? 'ok' : 'low',
-      scoreNote: _total >= 10 ? null : `검사에 적용된 규칙이 ${_total}개뿐입니다(위반 ${violations.length} + 통과 ${passes}). 페이지가 비어 있거나 차단·로그인 화면일 수 있어 점수는 참고만 하세요.`,
+      axeError,
+      scoreNote: axeError ? '접근성 검사는 실행하지 못했습니다. ' + axeError + ' 함께 선택한 다른 검사(표준 · KRDS 등)의 결과는 아래에 그대로 나옵니다.' : (_total >= 10 ? null : `검사에 적용된 규칙이 ${_total}개뿐입니다(위반 ${violations.length} + 통과 ${passes}). 페이지가 비어 있거나 차단·로그인 화면일 수 있어 점수는 참고만 하세요.`),
       engine: {
         axe: AXE_VERSION, playwright: PW_VERSION, browser: 'Chromium (Playwright)',
         level, mode: scanMode || 'expert', viewport: `${vp.width}×${vp.height}`,
@@ -2820,13 +2831,14 @@ async function scanSinglePage(url, options = {}) {
     }
 
     // 접근성 검사 — /api/scan과 동일한 모드 분기 적용
-    await page.addScriptTag({ content: AXE_SOURCE })
+    let axeError = null
+    try { await page.addScriptTag({ content: AXE_SOURCE }) } catch (e) { axeError = axeErrorText(e); console.warn('[접근성 엔진 주입 실패]', e.message) }
     const SIMPLE_RULES_SCAN = [
       'image-alt','input-image-alt','button-name','link-name','label',
       'document-title','html-has-lang','color-contrast','skip-link',
       'heading-order','list','frame-title','duplicate-id-aria','meta-viewport','video-caption',
     ]
-    const axeResults = await page.evaluate(async ([runLevel, mode, simpleRules, exCommon]) => {
+    const runAxe = () => page.evaluate(async ([runLevel, mode, simpleRules, exCommon]) => {
       const opts = { reporter: 'v2' }
       if (mode === 'simple') {
         opts.runOnly = { type: 'rule', values: simpleRules }
@@ -2845,6 +2857,7 @@ async function scanSinglePage(url, options = {}) {
         : document
       return await window.axe.run(ctx, opts)
     }, [level, scanMode, SIMPLE_RULES_SCAN, excludeCommon])
+    const axeResults = axeError ? AXE_EMPTY() : await runAxe().catch(e => { axeError = axeErrorText(e); console.warn('[접근성 검사 실패]', e.message); return AXE_EMPTY() })
 
     // ── HTML 소스 취득 (줄번호 계산 + W3C 검사 공유) ────
     const htmlSource = await page.content()
@@ -3086,6 +3099,7 @@ async function scanSinglePage(url, options = {}) {
       score,
       summary: { violations: violations.length, passes, incomplete, inapplicable, impactCounts },
       violations,
+      axeError,   // 접근성 엔진을 실행하지 못한 사유(없으면 null) — 이때 위반 0건은 '문제 없음'이 아님
       passes: (axeResults.passes || []).map(p => ({ id: p.id })),
       screenshot: screenshotBase64,
       spelling: spellingResult,
