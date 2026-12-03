@@ -322,6 +322,15 @@ let KRDS_RULES = []
 })()
 
 const app = express()
+// ── 보안 응답 헤더 (KISA 웹서버 보안 가이드 · 2026-12 취약점 점검 항목 대응)
+app.disable('x-powered-by')                                             // 기술 배너(X-Powered-By: Express) 숨김
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff')                    // MIME 스니핑 방지
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN')                        // 다른 사이트가 화면을 끼워 넣지 못하게(클릭재킹 방지)
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
+  if (process.env.GUARDIANS_PUBLIC === '1') res.setHeader('Strict-Transport-Security', 'max-age=31536000')   // HTTPS로 운영하는 공개판에서만 (설치형은 http://localhost)
+  next()
+})
 app.use(cors())
 app.use(express.json({ limit: '50mb' }))
 // ── 인터넷 배포(공개 서비스) 모드 — GUARDIANS_PUBLIC=1
