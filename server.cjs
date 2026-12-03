@@ -891,7 +891,8 @@ async function gotoSafe(page, url, timeout = 20000) {
   try { return await page.goto(url, { waitUntil: 'domcontentloaded', timeout }) }
   catch (e) {
     if (!/Timeout/i.test(String(e && e.message))) throw e
-    const hasBody = () => page.evaluate(() => !!(document.body && document.body.children.length)).catch(() => false)
+    // 이동이 걸려 있는 동안에는 화면 확인이 끝없이 기다릴 수 있어 3초로 끊는다
+    const hasBody = () => Promise.race([page.evaluate(() => !!(document.body && document.body.children.length)).catch(() => false), new Promise(r => setTimeout(() => r(false), 3000))])
     if (await hasBody()) return null
     try { await page.goto(url, { waitUntil: 'commit', timeout: 40000 }) }
     catch (_) { throw new Error('사이트가 60초 안에 응답하지 않았습니다. 사이트가 느리거나, 검사 서버의 접속을 막고 있을 수 있습니다.') }
