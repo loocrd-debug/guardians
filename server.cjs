@@ -5421,41 +5421,28 @@ app.post('/api/sitescan/sitemap', async (req, res) => {
   try {
     const https  = require('https')
     const http   = require('http')
-    const { parseStringPromise } = require('xml2js')
 
     // URL fetch 함수
     const fetchText = (url) => new Promise((resolve, reject) => {
       const client = url.startsWith('https') ? https : http
-      client.get(url, { headers: { 'User-Agent': 'Guardians-SiteScanner/2.9' } }, res2 => {
+      const rq = client.get(url, { timeout: 15000, headers: { 'User-Agent': 'Guardians-SiteScanner/2.9' } }, res2 => {
         let data = ''
         res2.on('data', c => data += c)
         res2.on('end', () => resolve(data))
-      }).on('error', reject)
+      })
+      rq.on('timeout', () => rq.destroy(new Error('사이트맵을 15초 안에 받지 못했습니다')))
+      rq.on('error', reject)
     })
 
-    const parseUrls = async (url) => {
-      const xml  = await fetchText(url)
-      let parsed
-      try { parsed = await parseStringPromise(xml) } catch (e) { return [] }
-
+    // <loc> 주소만 뽑는다 (별도 XML 부품 없이 — 배포본에 부품이 빠져 기능이 멈추던 문제 방지)
+    const locsOf = xml => [...String(xml).matchAll(/<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]]+?)\s*(?:\]\]>)?\s*<\/loc>/gi)].map(m => m[1].replace(/&amp;/g, '&').trim()).filter(Boolean)
+    const parseUrls = async (url, depth = 0) => {
+      const xml = await fetchText(url)
+      const locs = locsOf(xml)
+      if (!/<sitemapindex[\s>]/i.test(xml)) return locs          // urlset: 페이지 주소 목록
+      if (depth >= 2) return []                                    // sitemapindex: 하위 sitemap을 따라감(2단계까지)
       const urls = []
-      // sitemapindex (여러 sitemap 포함)
-      if (parsed.sitemapindex?.sitemap) {
-        for (const sm of parsed.sitemapindex.sitemap) {
-          const smUrl = sm.loc?.[0]
-          if (smUrl) {
-            const sub = await parseUrls(smUrl).catch(() => [])
-            urls.push(...sub)
-          }
-        }
-      }
-      // urlset
-      if (parsed.urlset?.url) {
-        for (const u of parsed.urlset.url) {
-          const loc = u.loc?.[0]
-          if (loc) urls.push(loc.trim())
-        }
-      }
+      for (const smUrl of locs.slice(0, 50)) urls.push(...(await parseUrls(smUrl, depth + 1).catch(() => [])))
       return urls
     }
 
